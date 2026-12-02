@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="192dp"
+    android:height="108dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Background gradient -->
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="320"
+                android:endY="180"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FF111827"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF1E293B"
+                    android:offset="0.6" />
+                <item
+                    android:color="#FF0F172A"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle accent glow -->
+    <path
+        android:fillColor="#1A38BDF8"
+        android:pathData="M240,90m-70,0a70,70 0,1 1,140 0a70,70 0,1 1,-140 0" />
+
+    <!-- Stylized TV remote silhouette -->
+    <path
+        android:fillColor="#FF1F2937"
+        android:pathData="M62,32h40c6.6,0 12,5.4 12,12v92c0,6.6 -5.4,12 -12,12H62c-6.6,0 -12,-5.4 -12,-12V44c0,-6.6 5.4,-12 12,-12z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FF38BDF8" />
+
+    <!-- Remote D-pad ring -->
+    <path
+        android:fillColor="#FF334155"
+        android:pathData="M82,74m-18,0a18,18 0,1 1,36 0a18,18 0,1 1,-36 0" />
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M82,74m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0" />
+
+    <!-- Remote action buttons -->
+    <path
+        android:fillColor="#FFEF4444"
+        android:pathData="M68,48m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+    <path
+        android:fillColor="#FF94A3B8"
+        android:pathData="M96,48m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M66,108h12v8h-12z" />
+    <path
+        android:fillColor="#FF22C55E"
+        android:pathData="M86,108h12v8h-12z" />
+    <path
+        android:fillColor="#FFF59E0B"
+        android:pathData="M66,122h12v8h-12z" />
+    <path
+        android:fillColor="#FFA855F7"
+        android:pathData="M86,122h12v8h-12z" />
+
+    <!-- Remap arrow -->
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M132,86h36v-10l18,14l-18,14v-10h-36z" />
+
+    <!-- Target app tiles -->
+    <path
+        android:fillColor="#FF1E293B"
+        android:pathData="M206,46h56c5.5,0 10,4.5 10,10v28c0,5.5 -4.5,10 -10,10h-56c-5.5,0 -10,-4.5 -10,-10V56c0,-5.5 4.5,-10 10,-10z"
+        android:strokeWidth="2"
+        android:strokeColor="#FF38BDF8" />
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M226,58l18,12l-18,12z" />
+
+    <path
+        android:fillColor="#FF1E293B"
+        android:pathData="M206,104h56c5.5,0 10,4.5 10,10v20c0,5.5 -4.5,10 -10,10h-56c-5.5,0 -10,-4.5 -10,-10v-20c0,-5.5 4.5,-10 10,-10z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#FF64748B" />
+    <path
+        android:fillColor="#FF94A3B8"
+        android:pathData="M214,119h40v4h-40zM214,127h26v4h-26z" />
+</vector>

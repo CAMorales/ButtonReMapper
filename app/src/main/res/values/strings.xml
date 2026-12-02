@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">ButtonReMapper</string>
+    <string name="accessibility_service_label">ButtonReMapper Key Service</string>
+    <string name="accessibility_service_summary">Detects supported remote-control key events to launch your chosen apps.</string>
+    <string name="accessibility_service_description">Listens only for supported remote-control key presses so ButtonReMapper can launch the apps you map to those buttons. It does not read screen contents, take screenshots, or collect browsing or personal data. Note: Some TV manufacturers intercept dedicated app, assistant, or power keys before third-party services can see them.</string>
+</resources>
