@@ -37,12 +37,18 @@ object MappingValidator {
         val duplicate = existingMappings.firstOrNull { existing ->
             existing.id != candidate.id &&
                 existing.keyCode == candidate.keyCode &&
-                existing.pressType == candidate.pressType
+                existing.pressType == candidate.pressType &&
+                (
+                    existing.scanCode == candidate.scanCode ||
+                        existing.scanCode == 0 ||
+                        candidate.scanCode == 0
+                    )
         }
         if (duplicate != null) {
             conflictingId = duplicate.id
+            val scanSuffix = if (candidate.scanCode > 0) " (scanCode ${candidate.scanCode})" else ""
             errors.add(
-                "Key ${KeyCodeCatalog.friendlyName(candidate.keyCode)} is already mapped to ${duplicate.cachedAppLabel}."
+                "Key ${KeyCodeCatalog.friendlyName(candidate.keyCode)}$scanSuffix is already mapped to ${duplicate.cachedAppLabel}."
             )
         }
 

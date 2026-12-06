@@ -36,6 +36,7 @@ fun RemapperApp(viewModel: RemapperViewModel) {
     val lastLaunchError by viewModel.lastLaunchError.collectAsState()
 
     BackHandler(enabled = currentScreen != AppScreen.Home) {
+        viewModel.clearCapturedKey()
         currentScreen = AppScreen.Home
     }
 
@@ -50,8 +51,12 @@ fun RemapperApp(viewModel: RemapperViewModel) {
                 loadAppIcon = { pkg -> viewModel.loadAppIcon(pkg) },
                 onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
                 onOpenKeyTester = { currentScreen = AppScreen.KeyTester },
-                onAddMapping = { currentScreen = AppScreen.Editor() },
+                onAddMapping = {
+                    viewModel.clearCapturedKey()
+                    currentScreen = AppScreen.Editor()
+                },
                 onEditMapping = { mapping ->
+                    viewModel.clearCapturedKey()
                     currentScreen = AppScreen.Editor(existingMapping = mapping)
                 },
                 onToggleMapping = { mapping, enabled ->
@@ -73,6 +78,7 @@ fun RemapperApp(viewModel: RemapperViewModel) {
                 onClearLog = { viewModel.clearDiagnosticEvents() },
                 onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
                 onMapCapturedKey = { event ->
+                    viewModel.clearCapturedKey()
                     currentScreen = AppScreen.Editor(initialKeyEvent = event)
                 },
                 onBack = { currentScreen = AppScreen.Home }
@@ -89,15 +95,20 @@ fun RemapperApp(viewModel: RemapperViewModel) {
                 lastCapturedKey = lastCapturedKey,
                 lastCaptureReservedNotice = lastCaptureReservedNotice,
                 loadAppIcon = { pkg -> viewModel.loadAppIcon(pkg) },
+                onBeginCaptureSession = { viewModel.beginCaptureSession() },
                 onSetProcessorMode = { mode -> viewModel.setProcessorMode(mode) },
                 onClearCapturedKey = { viewModel.clearCapturedKey() },
                 onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
                 onValidate = { candidate -> viewModel.validateMapping(candidate) },
                 onSave = { mapping, replaceConflict ->
                     viewModel.saveMapping(mapping, replaceConflict)
+                    viewModel.clearCapturedKey()
                     currentScreen = AppScreen.Home
                 },
-                onCancel = { currentScreen = AppScreen.Home }
+                onCancel = {
+                    viewModel.clearCapturedKey()
+                    currentScreen = AppScreen.Home
+                }
             )
         }
 

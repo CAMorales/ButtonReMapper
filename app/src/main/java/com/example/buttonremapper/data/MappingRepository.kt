@@ -35,10 +35,13 @@ class MappingRepository private constructor(private val context: Context) {
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
     /**
-     * Lock-free in-memory lookup table indexed by keyCode for O(1) non-blocking access
-     * inside AccessibilityService.onKeyEvent.
+     * Lock-free in-memory lookup tables for O(1) non-blocking access inside
+     * AccessibilityService.onKeyEvent.
+     * Supports distinguishing physical buttons that share a keyCode via scanCode, while
+     * falling back to wildcard (scanCode == 0) mappings when applicable.
      */
-    private val enabledByKeyCode = AtomicReference<Map<Int, ButtonMapping>>(emptyMap())
+    private val enabledByExactKey = AtomicReference<Map<Pair<Int, Int>, ButtonMapping>>(emptyMap())
+    private val enabledFallbackByKeyCode = AtomicReference<Map<Int, ButtonMapping>>(emptyMap())
 
     init {
         scope.launch {
@@ -56,10 +59,16 @@ class MappingRepository private constructor(private val context: Context) {
         }
     }
 
-    fun getEnabledMapping(keyCode: Int): ButtonMapping? = enabledByKeyCode.get()[keyCode]
+    fun getEnabledMapping(keyCode: Int, scanCode: Int = 0): ButtonMapping? {
+        return enabledByExactKey.get()[keyCode to scanCode]
+            ?: enabledFallbackByKeyCode.get()[keyCode]
+    }
 
-    fun getMappingForKey(keyCode: Int): ButtonMapping? =
-        _mappings.value.firstOrNull { it.keyCode == keyCode }
+    fun getMappingForKey(keyCode: Int, scanCode: Int = 0): ButtonMapping? {
+        val current = _mappings.value
+        return current.firstOrNull { it.keyCode == keyCode && it.scanCode == scanCode }
+            ?: current.firstOrNull { it.keyCode == keyCode && it.scanCode == 0 }
+    }
 
     suspend fun upsertMapping(mapping: ButtonMapping) {
         persistTransform { current ->
@@ -74,9 +83,13 @@ class MappingRepository private constructor(private val context: Context) {
 
     suspend fun replaceByKeyCode(mapping: ButtonMapping) {
         persistTransform { current ->
-            val filtered = current.filterNot {
-                it.id == mapping.id ||
-                    (it.keyCode == mapping.keyCode && it.pressType == mapping.pressType)
+            val filtered = current.filterNot { existing ->
+                existing.id == mapping.id ||
+                    (
+                        existing.keyCode == mapping.keyCode &&
+                            existing.pressType == mapping.pressType &&
+                            (existing.scanCode == mapping.scanCode || existing.scanCode == 0 || mapping.scanCode == 0)
+                        )
             }
             filtered + mapping
         }
@@ -107,8 +120,12 @@ class MappingRepository private constructor(private val context: Context) {
 
     private fun updateInMemoryState(list: List<ButtonMapping>) {
         _mappings.value = list
-        enabledByKeyCode.set(
-            list.filter { it.enabled }.associateBy { it.keyCode }
+        val enabled = list.filter { it.enabled }
+        enabledByExactKey.set(
+            enabled.associateBy { it.keyCode to it.scanCode }
+        )
+        enabledFallbackByKeyCode.set(
+            enabled.filter { it.scanCode == 0 }.associateBy { it.keyCode }
         )
     }
 

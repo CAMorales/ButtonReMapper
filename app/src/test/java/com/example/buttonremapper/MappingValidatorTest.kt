@@ -16,11 +16,13 @@ class MappingValidatorTest {
     private fun mapping(
         id: String = "id-1",
         keyCode: Int = KeyCodeCatalog.KEYCODE_BOOKMARK,
+        scanCode: Int = 156,
         targetPkg: String = "com.example.media"
     ) = ButtonMapping(
         id = id,
         keyCode = keyCode,
         keyCodeName = KeyCodeCatalog.symbolicName(keyCode),
+        scanCode = scanCode,
         pressType = PressType.SINGLE_PRESS,
         targetPackageName = targetPkg,
         cachedAppLabel = "Media App",
@@ -94,13 +96,22 @@ class MappingValidatorTest {
     }
 
     @Test
-    fun `duplicate keyCode reports conflicting mapping id unless editing same id`() {
-        val existing = mapping(id = "existing-1", keyCode = KeyCodeCatalog.KEYCODE_PROG_RED)
-        val duplicate = mapping(id = "new-2", keyCode = KeyCodeCatalog.KEYCODE_PROG_RED)
-        val editingSame = mapping(id = "existing-1", keyCode = KeyCodeCatalog.KEYCODE_PROG_RED, targetPkg = "com.example.other")
+    fun `same keyCode with different scanCodes is allowed while identical scanCode conflicts`() {
+        val existing = mapping(id = "existing-1", keyCode = 196, scanCode = 701)
+        val differentScan = mapping(id = "new-2", keyCode = 196, scanCode = 702, targetPkg = "com.example.other")
+        val sameScan = mapping(id = "new-3", keyCode = 196, scanCode = 701, targetPkg = "com.example.other")
+        val editingSame = mapping(id = "existing-1", keyCode = 196, scanCode = 701, targetPkg = "com.example.other")
+
+        val differentScanResult = MappingValidator.validate(
+            candidate = differentScan,
+            existingMappings = listOf(existing),
+            ownPackageName = ownPkg,
+            isTargetLaunchable = true
+        )
+        assertTrue(differentScanResult is MappingValidationResult.Valid)
 
         val conflictResult = MappingValidator.validate(
-            candidate = duplicate,
+            candidate = sameScan,
             existingMappings = listOf(existing),
             ownPackageName = ownPkg,
             isTargetLaunchable = true

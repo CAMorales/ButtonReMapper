@@ -26,7 +26,7 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
         repository = MappingRepository.getInstance(applicationContext)
         appLauncher = AppLauncher(applicationContext)
         keyEventProcessor = KeyEventProcessor(
-            mappingLookup = { keyCode -> repository.getEnabledMapping(keyCode) },
+            mappingLookup = { keyCode, scanCode -> repository.getEnabledMapping(keyCode, scanCode) },
             launchAction = { mapping -> appLauncher.launch(mapping) },
             onDiagnosticEvent = { event -> RemapperRuntime.recordDiagnosticEvent(event) },
             onKeyCaptured = { event -> RemapperRuntime.recordCapturedKey(event) },

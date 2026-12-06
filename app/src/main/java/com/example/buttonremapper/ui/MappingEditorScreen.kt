@@ -5,16 +5,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
@@ -34,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -47,6 +51,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.buttonremapper.data.CapturedKeyResult
 import com.example.buttonremapper.domain.KeyCodeCatalog
 import com.example.buttonremapper.domain.ProcessorMode
 import com.example.buttonremapper.model.ButtonMapping
@@ -89,9 +97,10 @@ fun MappingEditorScreen(
     serviceStatus: ServiceStatus,
     installedApps: List<InstalledAppInfo>,
     isLoadingApps: Boolean,
-    lastCapturedKey: DiagnosticKeyEvent?,
+    lastCapturedKey: CapturedKeyResult?,
     lastCaptureReservedNotice: String?,
     loadAppIcon: suspend (String) -> ImageBitmap?,
+    onBeginCaptureSession: () -> Long,
     onSetProcessorMode: (ProcessorMode) -> Unit,
     onClearCapturedKey: () -> Unit,
     onOpenAccessibilitySettings: () -> Boolean,
@@ -124,32 +133,62 @@ fun MappingEditorScreen(
     var isCapturingKey by remember(existingMapping, initialKeyEvent) {
         mutableStateOf(existingMapping == null && initialKeyEvent == null)
     }
+    var activeCaptureSessionId by remember { mutableLongStateOf(0L) }
     var captureTimedOut by remember { mutableStateOf(false) }
 
     var appFilter by remember { mutableStateOf(AppFilter.ALL) }
     var searchQuery by remember { mutableStateOf("") }
 
     val primaryFocusRequester = remember { FocusRequester() }
+    val firstAppFocusRequester = remember { FocusRequester() }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(isCapturingKey) {
+    DisposableEffect(isCapturingKey, lifecycleOwner) {
         if (isCapturingKey) {
-            onClearCapturedKey()
-            onSetProcessorMode(ProcessorMode.CAPTURE)
+            activeCaptureSessionId = onBeginCaptureSession()
         } else {
+            activeCaptureSessionId = 0L
+            onClearCapturedKey()
             onSetProcessorMode(ProcessorMode.NORMAL)
         }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    if (isCapturingKey) {
+                        activeCaptureSessionId = onBeginCaptureSession()
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    activeCaptureSessionId = 0L
+                    onClearCapturedKey()
+                    onSetProcessorMode(ProcessorMode.NORMAL)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            activeCaptureSessionId = 0L
+            onClearCapturedKey()
             onSetProcessorMode(ProcessorMode.NORMAL)
         }
     }
 
-    LaunchedEffect(isCapturingKey, lastCapturedKey) {
-        if (isCapturingKey && lastCapturedKey != null) {
-            selectedKeyCode = lastCapturedKey.keyCode
-            selectedKeyCodeName = lastCapturedKey.keyCodeName
-            selectedScanCode = lastCapturedKey.scanCode
+    LaunchedEffect(isCapturingKey, activeCaptureSessionId, lastCapturedKey) {
+        val captured = lastCapturedKey
+        if (
+            isCapturingKey &&
+            activeCaptureSessionId != 0L &&
+            captured != null &&
+            captured.sessionId == activeCaptureSessionId
+        ) {
+            selectedKeyCode = captured.event.keyCode
+            selectedKeyCodeName = captured.event.keyCodeName
+            selectedScanCode = captured.event.scanCode
             isCapturingKey = false
             captureTimedOut = false
+            onClearCapturedKey()
         }
     }
 
@@ -159,10 +198,6 @@ fun MappingEditorScreen(
             delay(6.seconds)
             captureTimedOut = true
         }
-    }
-
-    LaunchedEffect(isCapturingKey) {
-        runCatching { primaryFocusRequester.requestFocus() }
     }
 
     val candidate = ButtonMapping(
@@ -178,6 +213,8 @@ fun MappingEditorScreen(
 
     val validationResult = remember(
         candidate.keyCode,
+        candidate.scanCode,
+        candidate.pressType,
         candidate.targetPackageName,
         candidate.id,
         installedApps
@@ -200,6 +237,19 @@ fun MappingEditorScreen(
         }
     }
 
+    LaunchedEffect(isCapturingKey) {
+        if (isCapturingKey) {
+            runCatching { primaryFocusRequester.requestFocus() }
+        } else if (selectedPackageName.isBlank() && filteredApps.isNotEmpty()) {
+            val focusedApp = runCatching { firstAppFocusRequester.requestFocus() }.isSuccess
+            if (!focusedApp) {
+                runCatching { primaryFocusRequester.requestFocus() }
+            }
+        } else {
+            runCatching { primaryFocusRequester.requestFocus() }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -208,7 +258,7 @@ fun MappingEditorScreen(
                 horizontal = TvLayout.ScreenHorizontalPadding,
                 vertical = TvLayout.ScreenVerticalPadding
             ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -221,12 +271,17 @@ fun MappingEditorScreen(
                     style = MaterialTheme.typography.headlineLarge
                 )
                 Text(
-                    text = "Step 1: Capture a supported remote key  •  Step 2: Choose target installed app  •  Step 3: Save",
-                    style = MaterialTheme.typography.bodyMedium
+                    text = "Step 1: Capture remote key  •  Step 2: Pick target app  •  Step 3: Save",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            TvActionButton(onClick = onCancel) {
+            TvActionButton(
+                onClick = onCancel,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+            ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
                 Text("Cancel")
             }
@@ -249,100 +304,121 @@ fun MappingEditorScreen(
                 }
             )
         } else {
-            // Top bar: Selected key summary + Re-capture + Save
-            SelectedKeyAndSaveCard(
-                candidate = candidate,
-                validationResult = validationResult,
-                recaptureFocusRequester = primaryFocusRequester,
-                onRecapture = { isCapturingKey = true },
-                onToggleEnabled = { enabled = !enabled },
-                onSave = { replaceConflict ->
-                    onSave(candidate, replaceConflict)
-                }
-            )
-
-            // App filter + optional search
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                Text(
-                    text = "Select Target App:",
-                    style = MaterialTheme.typography.titleMedium
+                // Left pane: Selected key summary, validation, and save controls
+                SelectedKeyAndSaveCard(
+                    candidate = candidate,
+                    validationResult = validationResult,
+                    recaptureFocusRequester = primaryFocusRequester,
+                    onRecapture = { isCapturingKey = true },
+                    onToggleEnabled = { enabled = !enabled },
+                    onSave = { replaceConflict ->
+                        onSave(candidate, replaceConflict)
+                    },
+                    modifier = Modifier
+                        .weight(0.44f)
+                        .fillMaxHeight()
                 )
 
-                TvActionButton(
-                    onClick = { appFilter = AppFilter.ALL },
-                    emphasized = appFilter == AppFilter.ALL,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                // Right pane: Target app filters + full-height launchable apps list
+                Column(
+                    modifier = Modifier
+                        .weight(0.56f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("All (${installedApps.size})")
-                }
-                TvActionButton(
-                    onClick = { appFilter = AppFilter.TV_ONLY },
-                    emphasized = appFilter == AppFilter.TV_ONLY,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text("TV Apps (${installedApps.count { it.isLeanbackApp }})")
-                }
-                TvActionButton(
-                    onClick = { appFilter = AppFilter.OTHER_ONLY },
-                    emphasized = appFilter == AppFilter.OTHER_ONLY,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text("Other (${installedApps.count { !it.isLeanbackApp }})")
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    placeholder = { Text("Optional filter...") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = TvPrimary,
-                        unfocusedBorderColor = TvBorderSubtle,
-                        focusedTextColor = TvTextPrimary,
-                        unfocusedTextColor = TvTextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth(0.32f)
-                )
-            }
-
-            // Launchable installed apps list
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (isLoadingApps) {
-                    item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Loading launchable apps...",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = TvTextSecondary
+                            text = "Target App:",
+                            style = MaterialTheme.typography.titleMedium
                         )
+
+                        TvActionButton(
+                            onClick = { appFilter = AppFilter.ALL },
+                            emphasized = appFilter == AppFilter.ALL,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text("All (${installedApps.size})")
+                        }
+                        TvActionButton(
+                            onClick = { appFilter = AppFilter.TV_ONLY },
+                            emphasized = appFilter == AppFilter.TV_ONLY,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text("TV (${installedApps.count { it.isLeanbackApp }})")
+                        }
+                        TvActionButton(
+                            onClick = { appFilter = AppFilter.OTHER_ONLY },
+                            emphasized = appFilter == AppFilter.OTHER_ONLY,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text("Other (${installedApps.count { !it.isLeanbackApp }})")
+                        }
                     }
-                } else if (filteredApps.isEmpty()) {
-                    item {
-                        Text(
-                            text = "No matching launchable apps found.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = TvTextSecondary
-                        )
-                    }
-                } else {
-                    items(filteredApps, key = { it.packageName }) { app ->
-                        AppSelectionRow(
-                            app = app,
-                            selected = app.packageName == selectedPackageName,
-                            loadAppIcon = loadAppIcon,
-                            onSelect = {
-                                selectedPackageName = app.packageName
-                                selectedAppLabel = app.label
+
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        placeholder = { Text("Optional search filter...") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = TvPrimary,
+                            unfocusedBorderColor = TvBorderSubtle,
+                            focusedTextColor = TvTextPrimary,
+                            unfocusedTextColor = TvTextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isLoadingApps) {
+                            item {
+                                Text(
+                                    text = "Loading launchable apps...",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = TvTextSecondary
+                                )
                             }
-                        )
+                        } else if (filteredApps.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "No matching launchable apps found.",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = TvTextSecondary
+                                )
+                            }
+                        } else {
+                            itemsIndexed(filteredApps, key = { _, app -> app.packageName }) { index, app ->
+                                AppSelectionRow(
+                                    app = app,
+                                    selected = app.packageName == selectedPackageName,
+                                    loadAppIcon = loadAppIcon,
+                                    modifier = if (index == 0) {
+                                        Modifier.focusRequester(firstAppFocusRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                    onSelect = {
+                                        selectedPackageName = app.packageName
+                                        selectedAppLabel = app.label
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -478,101 +554,85 @@ private fun SelectedKeyAndSaveCard(
     recaptureFocusRequester: FocusRequester,
     onRecapture: () -> Unit,
     onToggleEnabled: () -> Unit,
-    onSave: (Boolean) -> Unit
+    onSave: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         shape = RoundedCornerShape(14.dp),
         color = TvSurface,
         border = androidx.compose.foundation.BorderStroke(1.5.dp, TvBorderSubtle)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Text(
+                text = "Key: ${KeyCodeCatalog.friendlyName(candidate.keyCode, candidate.keyCodeName)}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Key: ${KeyCodeCatalog.friendlyName(candidate.keyCode, candidate.keyCodeName)}",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        StatusPill(
-                            text = "${candidate.keyCodeName} (${candidate.keyCode})",
-                            containerColor = TvSurfaceElevated,
-                            textColor = TvPrimary
-                        )
-                        StatusPill(
-                            text = candidate.pressType.displayLabel,
-                            containerColor = TvSurfaceElevated,
-                            textColor = TvTextSecondary
-                        )
-                    }
-                    Text(
-                        text = if (candidate.targetPackageName.isBlank()) {
-                            "Target app: Not selected yet — pick an app below"
-                        } else {
-                            "Target app: ${candidate.cachedAppLabel} (${candidate.targetPackageName})"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TvTextPrimary.copy(alpha = 0.88f)
+                StatusPill(
+                    text = "${candidate.keyCodeName} (${candidate.keyCode})",
+                    containerColor = TvSurfaceElevated,
+                    textColor = TvPrimary
+                )
+                if (candidate.scanCode > 0) {
+                    StatusPill(
+                        text = "Scan ${candidate.scanCode}",
+                        containerColor = TvSurfaceElevated,
+                        textColor = TvTextSecondary
                     )
                 }
+                StatusPill(
+                    text = candidate.pressType.displayLabel,
+                    containerColor = TvSurfaceElevated,
+                    textColor = TvTextSecondary
+                )
+            }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvActionButton(
-                        onClick = onRecapture,
-                        modifier = Modifier.focusRequester(recaptureFocusRequester)
-                    ) {
-                        Icon(Icons.Rounded.Keyboard, contentDescription = null)
-                        Text("Change Key")
-                    }
-
-                    TvActionButton(onClick = onToggleEnabled) {
-                        StatusPill(
-                            text = if (candidate.enabled) "Enabled" else "Disabled",
-                            containerColor = if (candidate.enabled) TvSuccessContainer else TvSurfaceElevated,
-                            textColor = if (candidate.enabled) TvSuccess else TvTextSecondary
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = TvSurfaceElevated,
+                border = androidx.compose.foundation.BorderStroke(1.dp, TvBorderSubtle)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Selected Target App",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TvTextSecondary
+                    )
+                    if (candidate.targetPackageName.isBlank()) {
+                        Text(
+                            text = "None yet — select an app on the right →",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TvTextPrimary
                         )
-                    }
-
-                    when (validationResult) {
-                        is MappingValidationResult.Valid -> {
-                            TvActionButton(
-                                onClick = { onSave(false) },
-                                emphasized = true
-                            ) {
-                                Icon(Icons.Rounded.Save, contentDescription = null)
-                                Text("Save Mapping")
-                            }
-                        }
-
-                        is MappingValidationResult.Invalid -> {
-                            if (validationResult.conflictingMappingId != null && candidate.targetPackageName.isNotBlank()) {
-                                TvActionButton(
-                                    onClick = { onSave(true) },
-                                    emphasized = true
-                                ) {
-                                    Icon(Icons.Rounded.Save, contentDescription = null)
-                                    Text("Replace Existing")
-                                }
-                            } else {
-                                TvActionButton(onClick = {}, enabled = false) {
-                                    Icon(Icons.Rounded.Save, contentDescription = null)
-                                    Text("Save Mapping")
-                                }
-                            }
-                        }
+                    } else {
+                        Text(
+                            text = candidate.cachedAppLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = candidate.targetPackageName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -598,6 +658,74 @@ private fun SelectedKeyAndSaveCard(
                     }
                 }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TvActionButton(
+                    onClick = onRecapture,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(recaptureFocusRequester),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    Icon(Icons.Rounded.Keyboard, contentDescription = null)
+                    Text(
+                        text = "Change Key",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                TvActionButton(
+                    onClick = onToggleEnabled,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    StatusPill(
+                        text = if (candidate.enabled) "Enabled" else "Disabled",
+                        containerColor = if (candidate.enabled) TvSuccessContainer else TvSurfaceElevated,
+                        textColor = if (candidate.enabled) TvSuccess else TvTextSecondary
+                    )
+                }
+            }
+
+            when (validationResult) {
+                is MappingValidationResult.Valid -> {
+                    TvActionButton(
+                        onClick = { onSave(false) },
+                        emphasized = true,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null)
+                        Text("Save Mapping")
+                    }
+                }
+
+                is MappingValidationResult.Invalid -> {
+                    if (validationResult.conflictingMappingId != null && candidate.targetPackageName.isNotBlank()) {
+                        TvActionButton(
+                            onClick = { onSave(true) },
+                            emphasized = true,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null)
+                            Text("Replace Existing")
+                        }
+                    } else {
+                        TvActionButton(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null)
+                            Text("Save Mapping")
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -607,6 +735,7 @@ private fun AppSelectionRow(
     app: InstalledAppInfo,
     selected: Boolean,
     loadAppIcon: suspend (String) -> ImageBitmap?,
+    modifier: Modifier = Modifier,
     onSelect: () -> Unit
 ) {
     val iconBitmap by produceState<ImageBitmap?>(initialValue = null, app.packageName) {
@@ -616,7 +745,7 @@ private fun AppSelectionRow(
     TvSelectableCard(
         onClick = onSelect,
         selected = selected,
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -632,7 +761,7 @@ private fun AppSelectionRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(40.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(TvSurfaceElevated),
                     contentAlignment = Alignment.Center
@@ -642,7 +771,7 @@ private fun AppSelectionRow(
                         Image(
                             bitmap = bmp,
                             contentDescription = app.label,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     } else {
                         Icon(

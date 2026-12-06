@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -479,10 +480,10 @@ private fun MappingRowCard(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = KeyCodeCatalog.friendlyName(mapping.keyCode, mapping.keyCodeName),
@@ -494,6 +495,13 @@ private fun MappingRowCard(
                             containerColor = TvSurfaceElevated,
                             textColor = TvPrimary
                         )
+                        if (mapping.scanCode > 0) {
+                            StatusPill(
+                                text = "Scan ${mapping.scanCode}",
+                                containerColor = TvSurfaceElevated,
+                                textColor = TvTextSecondary
+                            )
+                        }
                         StatusPill(
                             text = mapping.pressType.displayLabel,
                             containerColor = TvSurfaceElevated,

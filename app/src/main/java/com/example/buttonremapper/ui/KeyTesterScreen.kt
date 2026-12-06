@@ -3,6 +3,7 @@ package com.example.buttonremapper.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.buttonremapper.domain.KeyCodeCatalog
 import com.example.buttonremapper.domain.ProcessorMode
 import com.example.buttonremapper.model.DiagnosticKeyEvent
@@ -73,9 +77,20 @@ fun KeyTesterScreen(
     var showManualNoEventWarning by remember { mutableStateOf(false) }
     val latestEvent = diagnosticEvents.firstOrNull()
 
-    DisposableEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
         onSetProcessorMode(ProcessorMode.DIAGNOSTIC)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> onSetProcessorMode(ProcessorMode.DIAGNOSTIC)
+                Lifecycle.Event.ON_PAUSE -> onSetProcessorMode(ProcessorMode.NORMAL)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             onSetProcessorMode(ProcessorMode.NORMAL)
         }
     }
@@ -113,7 +128,7 @@ fun KeyTesterScreen(
                     style = MaterialTheme.typography.headlineLarge
                 )
                 Text(
-                    text = "Press buttons on your remote to see whether Android delivers them to AccessibilityService. Events are logged here without launching mapped apps.",
+                    text = "Press remote buttons to inspect their keyCode and scanCode. Non-reserved buttons are intercepted here so they won't launch other apps during testing.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -291,9 +306,9 @@ private fun LatestKeyCard(
                         .padding(end = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = KeyCodeCatalog.friendlyName(latestEvent.keyCode, latestEvent.keyCodeName),

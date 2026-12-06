@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.buttonremapper.data.CapturedKeyResult
 import com.example.buttonremapper.data.MappingRepository
 import com.example.buttonremapper.data.RemapperRuntime
 import com.example.buttonremapper.domain.MappingValidator
@@ -36,7 +37,7 @@ class RemapperViewModel(application: Application) : AndroidViewModel(application
     val mappings: StateFlow<List<ButtonMapping>> = repository.mappings
     val isServiceConnected: StateFlow<Boolean> = RemapperRuntime.isServiceConnected
     val diagnosticEvents: StateFlow<List<DiagnosticKeyEvent>> = RemapperRuntime.diagnosticEvents
-    val lastCapturedKey: StateFlow<DiagnosticKeyEvent?> = RemapperRuntime.lastCapturedKey
+    val lastCapturedKey: StateFlow<CapturedKeyResult?> = RemapperRuntime.lastCapturedKey
     val lastCaptureReservedNotice: StateFlow<String?> = RemapperRuntime.lastCaptureReservedNotice
     val lastLaunchError: StateFlow<LaunchError?> = RemapperRuntime.lastLaunchError
 
@@ -80,6 +81,10 @@ class RemapperViewModel(application: Application) : AndroidViewModel(application
 
     fun setProcessorMode(mode: ProcessorMode) {
         RemapperRuntime.setProcessorMode(mode)
+    }
+
+    fun beginCaptureSession(): Long {
+        return RemapperRuntime.beginCaptureSession()
     }
 
     fun clearDiagnosticEvents() {

@@ -16,16 +16,20 @@ import org.junit.Test
 class KeyEventProcessorTest {
 
     private fun sampleMapping(
+        id: String = "map-1",
         keyCode: Int = KeyCodeCatalog.KEYCODE_BOOKMARK,
+        scanCode: Int = 156,
+        targetPackage: String = "com.example.stream",
+        appLabel: String = "Stream App",
         enabled: Boolean = true
     ) = ButtonMapping(
-        id = "map-1",
+        id = id,
         keyCode = keyCode,
         keyCodeName = KeyCodeCatalog.symbolicName(keyCode),
-        scanCode = 156,
+        scanCode = scanCode,
         pressType = PressType.SINGLE_PRESS,
-        targetPackageName = "com.example.stream",
-        cachedAppLabel = "Stream App",
+        targetPackageName = targetPackage,
+        cachedAppLabel = appLabel,
         enabled = enabled
     )
 
@@ -36,7 +40,9 @@ class KeyEventProcessorTest {
         val mapping = sampleMapping()
 
         val processor = KeyEventProcessor(
-            mappingLookup = { code -> if (code == mapping.keyCode) mapping else null },
+            mappingLookup = { code, scan ->
+                if (code == mapping.keyCode && scan == mapping.scanCode) mapping else null
+            },
             launchAction = {
                 launches.add(it)
                 true
@@ -49,6 +55,7 @@ class KeyEventProcessorTest {
             keyCode = KeyCodeCatalog.KEYCODE_BOOKMARK,
             action = KeyInputEvent.ACTION_DOWN,
             repeatCount = 0,
+            scanCode = mapping.scanCode,
             elapsedRealtimeMs = 1000L
         )
         val repeat1 = down.copy(repeatCount = 1, elapsedRealtimeMs = 1150L)
@@ -66,16 +73,92 @@ class KeyEventProcessorTest {
     }
 
     @Test
+    fun `distinct scanCodes sharing same keyCode launch separate apps and unmapped scanCode passes through`() {
+        val launches = mutableListOf<ButtonMapping>()
+        val youtubeBtn = sampleMapping(
+            id = "m-yt",
+            keyCode = 196,
+            scanCode = 701,
+            targetPackage = "com.example.crunchyroll",
+            appLabel = "Crunchyroll"
+        )
+        val primeBtn = sampleMapping(
+            id = "m-prime",
+            keyCode = 196,
+            scanCode = 702,
+            targetPackage = "com.example.plex",
+            appLabel = "Plex"
+        )
+        val mappings = listOf(youtubeBtn, primeBtn).associateBy { it.keyCode to it.scanCode }
+
+        val processor = KeyEventProcessor(
+            mappingLookup = { code, scan -> mappings[code to scan] },
+            launchAction = {
+                launches.add(it)
+                true
+            },
+            launchCooldownMs = 100L
+        )
+
+        // Button 1 (scan=701) -> launches Crunchyroll
+        assertTrue(
+            processor.process(
+                KeyInputEvent(196, KeyInputEvent.ACTION_DOWN, scanCode = 701, elapsedRealtimeMs = 1000L),
+                ProcessorMode.NORMAL
+            )
+        )
+        assertTrue(
+            processor.process(
+                KeyInputEvent(196, KeyInputEvent.ACTION_UP, scanCode = 701, elapsedRealtimeMs = 1040L),
+                ProcessorMode.NORMAL
+            )
+        )
+
+        // Button 2 (scan=702) -> launches Plex
+        assertTrue(
+            processor.process(
+                KeyInputEvent(196, KeyInputEvent.ACTION_DOWN, scanCode = 702, elapsedRealtimeMs = 1500L),
+                ProcessorMode.NORMAL
+            )
+        )
+        assertTrue(
+            processor.process(
+                KeyInputEvent(196, KeyInputEvent.ACTION_UP, scanCode = 702, elapsedRealtimeMs = 1540L),
+                ProcessorMode.NORMAL
+            )
+        )
+
+        // Button 3 (scan=703, unmapped) -> passes through to system untouched
+        assertFalse(
+            processor.process(
+                KeyInputEvent(196, KeyInputEvent.ACTION_DOWN, scanCode = 703, elapsedRealtimeMs = 2000L),
+                ProcessorMode.NORMAL
+            )
+        )
+        assertFalse(
+            processor.process(
+                KeyInputEvent(196, KeyInputEvent.ACTION_UP, scanCode = 703, elapsedRealtimeMs = 2040L),
+                ProcessorMode.NORMAL
+            )
+        )
+
+        assertEquals(listOf("com.example.crunchyroll", "com.example.plex"), launches.map { it.targetPackageName })
+    }
+
+    @Test
     fun `orphan key up is never consumed`() {
         val mapping = sampleMapping()
         val processor = KeyEventProcessor(
-            mappingLookup = { code -> if (code == mapping.keyCode) mapping else null },
+            mappingLookup = { code, scan ->
+                if (code == mapping.keyCode && scan == mapping.scanCode) mapping else null
+            },
             launchAction = { true }
         )
 
         val strayUp = KeyInputEvent(
             keyCode = KeyCodeCatalog.KEYCODE_BOOKMARK,
             action = KeyInputEvent.ACTION_UP,
+            scanCode = mapping.scanCode,
             elapsedRealtimeMs = 2000L
         )
 
@@ -85,9 +168,11 @@ class KeyEventProcessorTest {
     @Test
     fun `unmapped or disabled keys pass through untouched`() {
         val launches = mutableListOf<ButtonMapping>()
-        val disabledMapping = sampleMapping(KeyCodeCatalog.KEYCODE_PROG_RED, enabled = false)
+        val disabledMapping = sampleMapping(keyCode = KeyCodeCatalog.KEYCODE_PROG_RED, scanCode = 398, enabled = false)
         val processor = KeyEventProcessor(
-            mappingLookup = { code -> if (code == disabledMapping.keyCode) disabledMapping else null },
+            mappingLookup = { code, scan ->
+                if (code == disabledMapping.keyCode && scan == disabledMapping.scanCode) disabledMapping else null
+            },
             launchAction = {
                 launches.add(it)
                 true
@@ -96,13 +181,13 @@ class KeyEventProcessorTest {
 
         assertFalse(
             processor.process(
-                KeyInputEvent(KeyCodeCatalog.KEYCODE_PROG_RED, KeyInputEvent.ACTION_DOWN, elapsedRealtimeMs = 1000L),
+                KeyInputEvent(KeyCodeCatalog.KEYCODE_PROG_RED, KeyInputEvent.ACTION_DOWN, scanCode = 398, elapsedRealtimeMs = 1000L),
                 ProcessorMode.NORMAL
             )
         )
         assertFalse(
             processor.process(
-                KeyInputEvent(KeyCodeCatalog.KEYCODE_PROG_RED, KeyInputEvent.ACTION_UP, elapsedRealtimeMs = 1050L),
+                KeyInputEvent(KeyCodeCatalog.KEYCODE_PROG_RED, KeyInputEvent.ACTION_UP, scanCode = 398, elapsedRealtimeMs = 1050L),
                 ProcessorMode.NORMAL
             )
         )
@@ -121,7 +206,9 @@ class KeyEventProcessorTest {
         val diagnostics = mutableListOf<DiagnosticKeyEvent>()
         val mapping = sampleMapping()
         val processor = KeyEventProcessor(
-            mappingLookup = { code -> if (code == mapping.keyCode) mapping else null },
+            mappingLookup = { code, scan ->
+                if (code == mapping.keyCode && scan == mapping.scanCode) mapping else null
+            },
             launchAction = {
                 launches.add(it)
                 true
@@ -130,44 +217,41 @@ class KeyEventProcessorTest {
             launchCooldownMs = 450L
         )
 
-        // First press at t=1000
         assertTrue(
             processor.process(
-                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_DOWN, elapsedRealtimeMs = 1000L),
+                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_DOWN, scanCode = mapping.scanCode, elapsedRealtimeMs = 1000L),
                 ProcessorMode.NORMAL
             )
         )
         assertTrue(
             processor.process(
-                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_UP, elapsedRealtimeMs = 1050L),
-                ProcessorMode.NORMAL
-            )
-        )
-
-        // Rapid second press at t=1200 (within 450ms cooldown)
-        assertTrue(
-            processor.process(
-                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_DOWN, elapsedRealtimeMs = 1200L),
-                ProcessorMode.NORMAL
-            )
-        )
-        assertTrue(
-            processor.process(
-                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_UP, elapsedRealtimeMs = 1250L),
+                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_UP, scanCode = mapping.scanCode, elapsedRealtimeMs = 1050L),
                 ProcessorMode.NORMAL
             )
         )
 
-        // Third press at t=1600 (after cooldown)
         assertTrue(
             processor.process(
-                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_DOWN, elapsedRealtimeMs = 1600L),
+                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_DOWN, scanCode = mapping.scanCode, elapsedRealtimeMs = 1200L),
                 ProcessorMode.NORMAL
             )
         )
         assertTrue(
             processor.process(
-                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_UP, elapsedRealtimeMs = 1650L),
+                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_UP, scanCode = mapping.scanCode, elapsedRealtimeMs = 1250L),
+                ProcessorMode.NORMAL
+            )
+        )
+
+        assertTrue(
+            processor.process(
+                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_DOWN, scanCode = mapping.scanCode, elapsedRealtimeMs = 1600L),
+                ProcessorMode.NORMAL
+            )
+        )
+        assertTrue(
+            processor.process(
+                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_UP, scanCode = mapping.scanCode, elapsedRealtimeMs = 1650L),
                 ProcessorMode.NORMAL
             )
         )
@@ -177,12 +261,14 @@ class KeyEventProcessorTest {
     }
 
     @Test
-    fun `diagnostic mode logs events without consuming or launching`() {
+    fun `diagnostic mode intercepts non-reserved keys without launching and passes through reserved keys`() {
         val launches = mutableListOf<ButtonMapping>()
         val diagnostics = mutableListOf<DiagnosticKeyEvent>()
         val mapping = sampleMapping()
         val processor = KeyEventProcessor(
-            mappingLookup = { code -> if (code == mapping.keyCode) mapping else null },
+            mappingLookup = { code, scan ->
+                if (code == mapping.keyCode && scan == mapping.scanCode) mapping else null
+            },
             launchAction = {
                 launches.add(it)
                 true
@@ -190,21 +276,34 @@ class KeyEventProcessorTest {
             onDiagnosticEvent = { diagnostics.add(it) }
         )
 
+        assertTrue(
+            processor.process(
+                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_DOWN, scanCode = mapping.scanCode, elapsedRealtimeMs = 500L),
+                ProcessorMode.DIAGNOSTIC
+            )
+        )
+        assertTrue(
+            processor.process(
+                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_UP, scanCode = mapping.scanCode, elapsedRealtimeMs = 550L),
+                ProcessorMode.DIAGNOSTIC
+            )
+        )
+
         assertFalse(
             processor.process(
-                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_DOWN, elapsedRealtimeMs = 500L),
+                KeyInputEvent(KeyCodeCatalog.KEYCODE_BACK, KeyInputEvent.ACTION_DOWN, elapsedRealtimeMs = 600L),
                 ProcessorMode.DIAGNOSTIC
             )
         )
         assertFalse(
             processor.process(
-                KeyInputEvent(mapping.keyCode, KeyInputEvent.ACTION_UP, elapsedRealtimeMs = 550L),
+                KeyInputEvent(KeyCodeCatalog.KEYCODE_BACK, KeyInputEvent.ACTION_UP, elapsedRealtimeMs = 650L),
                 ProcessorMode.DIAGNOSTIC
             )
         )
 
         assertTrue(launches.isEmpty())
-        assertEquals(2, diagnostics.size)
+        assertEquals(4, diagnostics.size)
         assertTrue(diagnostics.all { it.disposition == KeyDisposition.DIAGNOSTIC_LOGGED })
     }
 
@@ -213,13 +312,12 @@ class KeyEventProcessorTest {
         val captured = mutableListOf<DiagnosticKeyEvent>()
         val reservedWarnings = mutableListOf<DiagnosticKeyEvent>()
         val processor = KeyEventProcessor(
-            mappingLookup = { null },
+            mappingLookup = { _, _ -> null },
             launchAction = { false },
             onKeyCaptured = { captured.add(it) },
             onReservedKeyInCapture = { reservedWarnings.add(it) }
         )
 
-        // Reserved D-Pad / Back must pass through so UI remains navigable
         assertFalse(
             processor.process(
                 KeyInputEvent(KeyCodeCatalog.KEYCODE_BACK, KeyInputEvent.ACTION_DOWN),
@@ -235,20 +333,20 @@ class KeyEventProcessorTest {
         assertEquals(1, reservedWarnings.size)
         assertTrue(captured.isEmpty())
 
-        // Non-reserved key (GUIDE) should be captured and both DOWN and UP consumed
         assertTrue(
             processor.process(
-                KeyInputEvent(KeyCodeCatalog.KEYCODE_GUIDE, KeyInputEvent.ACTION_DOWN),
+                KeyInputEvent(KeyCodeCatalog.KEYCODE_GUIDE, KeyInputEvent.ACTION_DOWN, scanCode = 365),
                 ProcessorMode.CAPTURE
             )
         )
         assertTrue(
             processor.process(
-                KeyInputEvent(KeyCodeCatalog.KEYCODE_GUIDE, KeyInputEvent.ACTION_UP),
+                KeyInputEvent(KeyCodeCatalog.KEYCODE_GUIDE, KeyInputEvent.ACTION_UP, scanCode = 365),
                 ProcessorMode.CAPTURE
             )
         )
         assertEquals(1, captured.size)
         assertEquals(KeyCodeCatalog.KEYCODE_GUIDE, captured.single().keyCode)
+        assertEquals(365, captured.single().scanCode)
     }
 }

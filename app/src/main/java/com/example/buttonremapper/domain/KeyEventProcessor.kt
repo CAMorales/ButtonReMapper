@@ -27,20 +27,26 @@ data class KeyInputEvent(
     }
 }
 
+private data class ConsumedKey(
+    val keyCode: Int,
+    val scanCode: Int
+)
+
 /**
  * Pure-Kotlin state machine for AccessibilityService key-event filtering.
  * Guarantees a well-formed key event stream (matching DOWN and UP consumption),
- * suppresses key-repeat re-launches, and avoids launch loops via cooldown debouncing.
+ * distinguishes buttons sharing a keyCode by scanCode, suppresses key-repeat re-launches,
+ * and avoids launch loops via cooldown debouncing.
  */
 class KeyEventProcessor(
-    private val mappingLookup: (Int) -> ButtonMapping?,
+    private val mappingLookup: (keyCode: Int, scanCode: Int) -> ButtonMapping?,
     private val launchAction: (ButtonMapping) -> Boolean,
     private val onDiagnosticEvent: (DiagnosticKeyEvent) -> Unit = {},
     private val onKeyCaptured: (DiagnosticKeyEvent) -> Unit = {},
     private val onReservedKeyInCapture: (DiagnosticKeyEvent) -> Unit = {},
     private val launchCooldownMs: Long = 450L
 ) {
-    private val consumedDownKeys = mutableSetOf<Int>()
+    private val consumedDownKeys = mutableSetOf<ConsumedKey>()
     private var lastLaunchElapsedMs: Long = -1L
     private var nextEventId: Long = 1L
 
@@ -60,21 +66,52 @@ class KeyEventProcessor(
     }
 
     private fun processDiagnostic(event: KeyInputEvent): Boolean {
-        if (event.action == KeyInputEvent.ACTION_UP && consumedDownKeys.remove(event.keyCode)) {
+        val keyId = ConsumedKey(event.keyCode, event.scanCode)
+        if (keyId in consumedDownKeys) {
+            if (event.action == KeyInputEvent.ACTION_UP) {
+                consumedDownKeys.remove(keyId)
+                onDiagnosticEvent(
+                    toDiagnosticEvent(
+                        event = event,
+                        disposition = KeyDisposition.DIAGNOSTIC_LOGGED,
+                        note = "Observed & intercepted key-up in test mode"
+                    )
+                )
+            } else {
+                onDiagnosticEvent(
+                    toDiagnosticEvent(
+                        event = event,
+                        disposition = KeyDisposition.CONSUMED_REPEAT_OR_UP,
+                        note = "Suppressed repeat in test mode"
+                    )
+                )
+            }
+            return true
+        }
+
+        val existingMapping = mappingLookup(event.keyCode, event.scanCode)
+        val isReserved = KeyCodeCatalog.isReserved(event.keyCode)
+
+        if (!isReserved && event.action == KeyInputEvent.ACTION_DOWN && event.repeatCount == 0) {
+            consumedDownKeys.add(keyId)
+            val note = if (existingMapping != null && existingMapping.enabled) {
+                "Intercepted in test mode (mapped to ${existingMapping.cachedAppLabel}; launch suppressed)"
+            } else {
+                "Observed & intercepted in test mode (remappable; original action suppressed)"
+            }
             onDiagnosticEvent(
                 toDiagnosticEvent(
                     event = event,
-                    disposition = KeyDisposition.CONSUMED_REPEAT_OR_UP,
-                    note = "Consumed matching key-up for previously intercepted key-down"
+                    disposition = KeyDisposition.DIAGNOSTIC_LOGGED,
+                    note = note
                 )
             )
             return true
         }
 
-        val existingMapping = mappingLookup(event.keyCode)
         val note = when {
-            KeyCodeCatalog.isReserved(event.keyCode) ->
-                "Reserved navigation/power key (cannot be remapped)"
+            isReserved ->
+                "Reserved navigation/power key (passed to system; cannot be remapped)"
             existingMapping != null && existingMapping.enabled ->
                 "Currently mapped to ${existingMapping.cachedAppLabel} (not launched during test mode)"
             else ->
@@ -91,9 +128,10 @@ class KeyEventProcessor(
     }
 
     private fun processCapture(event: KeyInputEvent): Boolean {
-        if (event.keyCode in consumedDownKeys) {
+        val keyId = ConsumedKey(event.keyCode, event.scanCode)
+        if (keyId in consumedDownKeys) {
             if (event.action == KeyInputEvent.ACTION_UP) {
-                consumedDownKeys.remove(event.keyCode)
+                consumedDownKeys.remove(keyId)
             }
             return true
         }
@@ -110,7 +148,7 @@ class KeyEventProcessor(
                 return false
             }
 
-            consumedDownKeys.add(event.keyCode)
+            consumedDownKeys.add(keyId)
             val diagnostic = toDiagnosticEvent(
                 event = event,
                 disposition = KeyDisposition.CAPTURED_FOR_EDITOR,
@@ -128,13 +166,14 @@ class KeyEventProcessor(
         return when (event.action) {
             KeyInputEvent.ACTION_DOWN -> handleNormalDown(event)
             KeyInputEvent.ACTION_UP -> handleNormalUp(event)
-            else -> event.keyCode in consumedDownKeys
+            else -> ConsumedKey(event.keyCode, event.scanCode) in consumedDownKeys
         }
     }
 
     private fun handleNormalDown(event: KeyInputEvent): Boolean {
+        val keyId = ConsumedKey(event.keyCode, event.scanCode)
         if (event.repeatCount > 0) {
-            return if (event.keyCode in consumedDownKeys) {
+            return if (keyId in consumedDownKeys) {
                 onDiagnosticEvent(
                     toDiagnosticEvent(
                         event = event,
@@ -148,12 +187,12 @@ class KeyEventProcessor(
             }
         }
 
-        val mapping = mappingLookup(event.keyCode)
+        val mapping = mappingLookup(event.keyCode, event.scanCode)
         if (mapping == null || !mapping.enabled) {
             return false
         }
 
-        consumedDownKeys.add(event.keyCode)
+        consumedDownKeys.add(keyId)
 
         val now = event.elapsedRealtimeMs
         if (lastLaunchElapsedMs >= 0L && (now - lastLaunchElapsedMs) < launchCooldownMs) {
@@ -188,7 +227,8 @@ class KeyEventProcessor(
     }
 
     private fun handleNormalUp(event: KeyInputEvent): Boolean {
-        return if (consumedDownKeys.remove(event.keyCode)) {
+        val keyId = ConsumedKey(event.keyCode, event.scanCode)
+        return if (consumedDownKeys.remove(keyId)) {
             onDiagnosticEvent(
                 toDiagnosticEvent(
                     event = event,
