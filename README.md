@@ -79,3 +79,11 @@ Android requires the user to enable Accessibility services manually in system se
    - Mappings are stored locally in DataStore (`button_remapper_prefs`), but manufacturer OS updates may change key dispatch behavior, revoke accessibility permissions, or restrict accessibility settings on some OEM TV firmwares.
 5. **Single Press Only (Current Scope):**
    - Currently supports single press (`SINGLE_PRESS`) on `ACTION_DOWN` (`repeatCount == 0`). Long-press and double-press are intentionally deferred so single-press timing remains fast and predictable.
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
+Copyright (c) 2026 ButtonReMapper Contributors
